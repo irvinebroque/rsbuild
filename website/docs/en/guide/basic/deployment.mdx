@@ -98,7 +98,7 @@ You can deploy Rsbuild applications to Cloudflare using [Cloudflare Workers](htt
 
 [Cloudflare Workers](https://developers.cloudflare.com/workers/) hosts Rsbuild's static build outputs and can also run server-side code in the Workers runtime.
 
-Use the [Cloudflare CLI (`cf`)](https://developers.cloudflare.com/cf/) to configure and deploy an existing Rsbuild project. Build the project first so the `dist` directory exists, then run `cf init .` to automatically detect the output directory and generate `cloudflare.config.ts`:
+Use the [Cloudflare CLI (`cf`)](https://developers.cloudflare.com/cf/) to configure and deploy an existing Rsbuild project. Build the project first so the `dist` directory exists, then run `cf init .` to automatically detect the output directory and generate [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/):
 
 ```bash
 npm run build
