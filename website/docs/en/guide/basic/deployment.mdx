@@ -92,7 +92,60 @@ The following sections describe how to deploy on several common platforms.
 
 ### Cloudflare
 
-Cloudflare provides several ways to deploy Rsbuild projects. Use Cloudflare Pages when you only need static hosting for the generated output. Use Cloudflare Workers when your application needs to run in the Workers runtime.
+You can deploy Rsbuild applications to Cloudflare using [Cloudflare Workers](https://developers.cloudflare.com/workers/) (which supports both [static assets](https://developers.cloudflare.com/workers/static-assets/) and server-side runtime code) or [Cloudflare Pages](https://developers.cloudflare.com/pages/).
+
+#### Cloudflare Workers
+
+[Cloudflare Workers](https://developers.cloudflare.com/workers/) hosts Rsbuild's static build outputs and can also run server-side code in the Workers runtime.
+
+Use the [Cloudflare CLI (`cf`)](https://developers.cloudflare.com/cf/) to configure and deploy an existing Rsbuild project. Build the project first so the `dist` directory exists, then run `cf init .` to automatically detect the output directory and generate [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/):
+
+```bash
+npm run build
+npx cf init .
+```
+
+After setup, preview the built site locally in the Workers runtime or deploy it:
+
+```bash
+# Local preview
+npx cf dev
+
+# Build and deploy
+npm run build
+npx cf deploy
+```
+
+For static sites that do not need custom Worker settings, you can also deploy Rsbuild's output directory directly without running `cf init .`:
+
+```bash
+npm run build
+npx cf deploy ./dist
+```
+
+If your application is a Single Page Application (SPA) with client-side routing, add `assets.notFoundHandling` in the generated [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/) so unmatched navigation requests serve `/index.html`:
+
+```ts title="cloudflare.config.ts"
+import { defineConfig } from 'cf/config';
+
+export default defineConfig({
+  worker: {
+    name: 'my-rsbuild-app',
+    compatibilityDate: '2026-11-27',
+    assets: {
+      notFoundHandling: 'single-page-application',
+    },
+  },
+});
+```
+
+To deploy automatically from Git, connect your repository in the Cloudflare dashboard using [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/), setting **Build command** to `npm run build` and **Deploy command** to `npx cf deploy` (or `npx cf deploy ./dist` if you do not have a `cloudflare.config.ts`).
+
+For Rsbuild projects that need to run server-side code in the Cloudflare Workers runtime:
+
+- [rsbuild-plugin-cloudflare](https://github.com/james-elicx/rsbuild-plugin-cloudflare) is an experimental plugin that reads `cloudflare.config.ts`, runs Workers in workerd during development and preview, and builds Workers and client assets into deployable Cloudflare Build Output.
+- To configure Worker bundling manually, see [output.target - Cloudflare Workers](/config/output/target#cloudflare-workers).
+- You can also use Nitro to deploy applications with API routes or SSR to Cloudflare Workers. See [Nitro deployment](#nitro-deployment).
 
 #### Cloudflare Pages
 
@@ -106,16 +159,6 @@ When configuring, complete the following fields under "Build settings":
 - **Build output directory**: fill in the project's output directory, which defaults to `dist`.
 
 Then click the **Save and Deploy** button to start the deployment.
-
-#### Cloudflare workers
-
-Cloudflare Workers is a runtime deployment target rather than static hosting.
-
-For Rsbuild projects that need to run in the Cloudflare Workers runtime, [rsbuild-plugin-cloudflare](https://github.com/james-elicx/rsbuild-plugin-cloudflare) is an experimental plugin that reads `cloudflare.config.ts`, runs Workers in workerd during development and preview, and builds Workers and client assets into deployable Cloudflare Build Output.
-
-To configure Worker bundling manually, see [output.target - Cloudflare Workers](/config/output/target#cloudflare-workers).
-
-You can also use Nitro to deploy applications with API routes or SSR to Cloudflare Workers. See [Nitro deployment](#nitro-deployment).
 
 ### GitHub pages
 

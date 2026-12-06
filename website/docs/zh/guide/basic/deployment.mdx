@@ -92,7 +92,60 @@ export default defineConfig({
 
 ### Cloudflare
 
-Cloudflare 提供了多种部署 Rsbuild 项目的方式。如果只需要托管生成的静态产物，可以使用 Cloudflare Pages；如果应用需要运行在 Workers runtime 中，可以使用 Cloudflare Workers。
+你可以通过 [Cloudflare Workers](https://developers.cloudflare.com/workers/)（同时支持[静态资源](https://developers.cloudflare.com/workers/static-assets/)托管和服务端代码运行）或 [Cloudflare Pages](https://developers.cloudflare.com/pages/) 部署 Rsbuild 应用。
+
+#### Cloudflare Workers
+
+[Cloudflare Workers](https://developers.cloudflare.com/workers/) 既可以托管 Rsbuild 的静态构建产物，也支持在 Workers runtime 中运行服务端代码。
+
+你可以使用 [Cloudflare CLI (`cf`)](https://developers.cloudflare.com/cf/) 自动配置并部署现有的 Rsbuild 项目。先构建项目以生成 `dist` 目录，再运行 `cf init .` 自动检测产物目录并生成 [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/)：
+
+```bash
+npm run build
+npx cf init .
+```
+
+完成初始化后，你可以在本地的 Workers runtime 中预览构建产物，或将其部署到 Cloudflare：
+
+```bash
+# 本地预览
+npx cf dev
+
+# 构建并部署
+npm run build
+npx cf deploy
+```
+
+对于无需自定义 Worker 配置的静态站点，你也可以不运行 `cf init .`，直接部署 Rsbuild 的产物目录：
+
+```bash
+npm run build
+npx cf deploy ./dist
+```
+
+如果你的应用是使用客户端路由的单页应用（SPA），请在生成的 [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/) 中添加 `assets.notFoundHandling`，使未匹配到静态文件的导航请求返回 `/index.html`：
+
+```ts title="cloudflare.config.ts"
+import { defineConfig } from 'cf/config';
+
+export default defineConfig({
+  worker: {
+    name: 'my-rsbuild-app',
+    compatibilityDate: '2026-11-27',
+    assets: {
+      notFoundHandling: 'single-page-application',
+    },
+  },
+});
+```
+
+如需通过 Git 自动部署，可以在 Cloudflare 控制台中使用 [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) 连接你的仓库，将 **Build command** 设置为 `npm run build`，将 **Deploy command** 设置为 `npx cf deploy`（如果未配置 `cloudflare.config.ts`，可设置为 `npx cf deploy ./dist`）。
+
+对于需要在 Cloudflare Workers runtime 中运行服务端代码的 Rsbuild 项目：
+
+- [rsbuild-plugin-cloudflare](https://github.com/james-elicx/rsbuild-plugin-cloudflare) 是一个实验性插件，可以读取 `cloudflare.config.ts`，在开发和预览时通过 workerd 运行 Workers，并将 Workers 和客户端资源构建为可部署的 Cloudflare Build Output。
+- 如果需要手动配置 Worker 打包，请参考 [output.target - Cloudflare Workers](/config/output/target#cloudflare-workers)。
+- 你也可以使用 Nitro 将包含 API 路由或 SSR 的应用部署到 Cloudflare Workers，详见[使用 Nitro 部署](#nitro-deployment)。
 
 #### Cloudflare Pages
 
@@ -106,16 +159,6 @@ Cloudflare 提供了多种部署 Rsbuild 项目的方式。如果只需要托管
 - **Build output directory**：产物目录，填写项目中的产物目录，默认是 `dist`。
 
 然后点击 **Save and Deploy** 按钮，就可以开始部署了。
-
-#### Cloudflare workers
-
-Cloudflare Workers 属于运行时部署目标，而不是静态托管。
-
-对于需要运行在 Cloudflare Workers runtime 中的 Rsbuild 项目，[rsbuild-plugin-cloudflare](https://github.com/james-elicx/rsbuild-plugin-cloudflare) 是一个实验性插件，可以读取 `cloudflare.config.ts`，在开发和预览时通过 workerd 运行 Workers，并将 Workers 和客户端资源构建为可部署的 Cloudflare Build Output。
-
-如果需要手动配置 Worker 打包，请参考 [output.target - Cloudflare Workers](/config/output/target#cloudflare-workers)。
-
-你也可以使用 Nitro 将包含 API 路由或 SSR 的应用部署到 Cloudflare Workers，详见[使用 Nitro 部署](#nitro-deployment)。
 
 ### GitHub Pages
 
