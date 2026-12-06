@@ -92,43 +92,56 @@ The following sections describe how to deploy on several common platforms.
 
 ### Cloudflare
 
-For new static sites and full-stack applications, start with [Cloudflare Workers](https://developers.cloudflare.com/workers/static-assets/get-started/). Workers supports [static assets](https://developers.cloudflare.com/workers/static-assets/), [framework guides](https://developers.cloudflare.com/workers/framework-guides/), [automatic configuration](https://developers.cloudflare.com/workers/framework-guides/automatic-configuration/) for existing projects, and [Git-connected builds](https://developers.cloudflare.com/workers/ci-cd/builds/). If you already run a Pages project and want to move to Workers, refer to the [Pages to Workers migration guide](https://developers.cloudflare.com/workers/static-assets/migration-guides/migrate-from-pages/).
+You can deploy Rsbuild applications to Cloudflare using [Cloudflare Workers](https://developers.cloudflare.com/workers/) (which supports both [static assets](https://developers.cloudflare.com/workers/static-assets/) and server-side runtime code) or [Cloudflare Pages](https://developers.cloudflare.com/pages/).
 
 #### Cloudflare Workers
 
-[Cloudflare Workers](https://developers.cloudflare.com/workers/) hosts Rsbuild's static build outputs as [static assets](https://developers.cloudflare.com/workers/static-assets/) and can also run server-side code in the Workers runtime.
+[Cloudflare Workers](https://developers.cloudflare.com/workers/) hosts Rsbuild's static build outputs and can also run server-side code in the Workers runtime.
 
-To deploy a static site or Single Page Application (SPA) built with Rsbuild:
-
-1. Create a [`wrangler.jsonc`](https://developers.cloudflare.com/workers/wrangler/configuration/) file in the root of your project pointing `assets.directory` to Rsbuild's output directory (`./dist`):
-
-```json title="wrangler.jsonc"
-{
-  "name": "my-rsbuild-app",
-  "compatibility_date": "2026-12-06",
-  "assets": {
-    "directory": "./dist",
-    "not_found_handling": "single-page-application"
-  }
-}
-```
-
-Setting `"not_found_handling": "single-page-application"` serves `/index.html` for unmatched navigation requests so client-side routing works in SPAs. Omit it (or set `"404-page"`) for multi-page static sites. See [Single Page Application (SPA)](https://developers.cloudflare.com/workers/static-assets/routing/single-page-application/) for more routing options.
-
-2. Build your Rsbuild project and deploy with Wrangler (or preview locally with `npx wrangler dev`):
+Use the [Cloudflare CLI (`cf`)](https://developers.cloudflare.com/cf/) to configure and deploy an existing Rsbuild project. Build the project first so the `dist` directory exists, then run `cf init .` to automatically detect the output directory and generate `cloudflare.config.ts`:
 
 ```bash
 npm run build
-npx wrangler deploy
+npx cf init .
 ```
 
-:::tip
-You can also use [automatic configuration](https://developers.cloudflare.com/workers/framework-guides/automatic-configuration/) for existing projects without a Wrangler configuration file: run `npm run build` first so `dist` exists, then run `npx wrangler setup` or `npx wrangler deploy` to generate `wrangler.jsonc`. If your app uses client-side routing, add `"not_found_handling": "single-page-application"` under `assets`.
-:::
+After setup, preview the built site locally in the Workers runtime or deploy it:
 
-To deploy automatically from Git, connect your repository in the Cloudflare dashboard using [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/), setting **Build command** to `npm run build` and **Deploy command** to `npx wrangler deploy`.
+```bash
+# Local preview
+npx cf dev
 
-For Rsbuild projects that also run custom Worker scripts or SSR in the Cloudflare Workers runtime:
+# Build and deploy
+npm run build
+npx cf deploy
+```
+
+For static sites that do not need custom Worker settings, you can also deploy Rsbuild's output directory directly without running `cf init .`:
+
+```bash
+npm run build
+npx cf deploy ./dist
+```
+
+If your application is a Single Page Application (SPA) with client-side routing, add `assets.notFoundHandling` in the generated [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/) so unmatched navigation requests serve `/index.html`:
+
+```ts title="cloudflare.config.ts"
+import { defineConfig } from 'cf/config';
+
+export default defineConfig({
+  worker: {
+    name: 'my-rsbuild-app',
+    compatibilityDate: '2026-11-27',
+    assets: {
+      notFoundHandling: 'single-page-application',
+    },
+  },
+});
+```
+
+To deploy automatically from Git, connect your repository in the Cloudflare dashboard using [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/), setting **Build command** to `npm run build` and **Deploy command** to `npx cf deploy` (or `npx cf deploy ./dist` if you do not have a `cloudflare.config.ts`).
+
+For Rsbuild projects that need to run server-side code in the Cloudflare Workers runtime:
 
 - [rsbuild-plugin-cloudflare](https://github.com/james-elicx/rsbuild-plugin-cloudflare) is an experimental plugin that reads `cloudflare.config.ts`, runs Workers in workerd during development and preview, and builds Workers and client assets into deployable Cloudflare Build Output.
 - To configure Worker bundling manually, see [output.target - Cloudflare Workers](/config/output/target#cloudflare-workers).
