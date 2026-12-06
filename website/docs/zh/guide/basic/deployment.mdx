@@ -98,7 +98,7 @@ export default defineConfig({
 
 [Cloudflare Workers](https://developers.cloudflare.com/workers/) 既可以托管 Rsbuild 的静态构建产物，也支持在 Workers runtime 中运行服务端代码。
 
-你可以使用 [Cloudflare CLI (`cf`)](https://developers.cloudflare.com/cf/) 自动配置并部署现有的 Rsbuild 项目。先构建项目以生成 `dist` 目录，再运行 `cf init .` 自动检测产物目录并生成 `cloudflare.config.ts`：
+你可以使用 [Cloudflare CLI (`cf`)](https://developers.cloudflare.com/cf/) 自动配置并部署现有的 Rsbuild 项目。先构建项目以生成 `dist` 目录，再运行 `cf init .` 自动检测产物目录并生成 [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/)：
 
 ```bash
 npm run build
