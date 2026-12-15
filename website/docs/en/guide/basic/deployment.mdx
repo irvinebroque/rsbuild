@@ -102,25 +102,26 @@ Use the [Cloudflare CLI (`cf`)](https://developers.cloudflare.com/cf/) to config
 
 ```bash
 npm run build
-npx cf init .
+npx cf@latest init .
 ```
 
-After setup, preview the built site locally in the Workers runtime or deploy it:
+After setup, preview the built site locally with Rsbuild, then sign in and deploy the output directory:
 
 ```bash
 # Local preview
-npx cf dev
+npx rsbuild preview
 
-# Build and deploy
-npm run build
-npx cf deploy
+# Sign in (first time only) and deploy
+npx cf auth login
+npx cf deploy ./dist
 ```
 
 For static sites that do not need custom Worker settings, you can also deploy Rsbuild's output directory directly without running `cf init .`:
 
 ```bash
 npm run build
-npx cf deploy ./dist
+npx cf@latest auth login
+npx cf@latest deploy ./dist
 ```
 
 If your application is a Single Page Application (SPA) with client-side routing, add `assets.notFoundHandling` in the generated [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/) so unmatched navigation requests serve `/index.html`:
@@ -139,7 +140,7 @@ export default defineConfig({
 });
 ```
 
-To deploy automatically from Git, connect your repository in the Cloudflare dashboard using [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/), setting **Build command** to `npm run build` and **Deploy command** to `npx cf deploy` (or `npx cf deploy ./dist` if you do not have a `cloudflare.config.ts`).
+To deploy automatically from Git, connect your repository in the Cloudflare dashboard using [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/), setting **Build command** to `npm run build` and **Deploy command** to `npx cf deploy ./dist` (or `npx cf@latest deploy ./dist` if you skipped setup).
 
 For Rsbuild projects that need to run server-side code in the Cloudflare Workers runtime:
 

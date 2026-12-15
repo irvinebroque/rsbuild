@@ -102,25 +102,26 @@ export default defineConfig({
 
 ```bash
 npm run build
-npx cf init .
+npx cf@latest init .
 ```
 
-完成初始化后，你可以在本地的 Workers runtime 中预览构建产物，或将其部署到 Cloudflare：
+完成初始化后，你可以使用 Rsbuild 在本地预览构建产物，然后登录并部署产物目录：
 
 ```bash
 # 本地预览
-npx cf dev
+npx rsbuild preview
 
-# 构建并部署
-npm run build
-npx cf deploy
+# 首次部署前登录，然后部署
+npx cf auth login
+npx cf deploy ./dist
 ```
 
 对于无需自定义 Worker 配置的静态站点，你也可以不运行 `cf init .`，直接部署 Rsbuild 的产物目录：
 
 ```bash
 npm run build
-npx cf deploy ./dist
+npx cf@latest auth login
+npx cf@latest deploy ./dist
 ```
 
 如果你的应用是使用客户端路由的单页应用（SPA），请在生成的 [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/) 中添加 `assets.notFoundHandling`，使未匹配到静态文件的导航请求返回 `/index.html`：
@@ -139,7 +140,7 @@ export default defineConfig({
 });
 ```
 
-如需通过 Git 自动部署，可以在 Cloudflare 控制台中使用 [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) 连接你的仓库，将 **Build command** 设置为 `npm run build`，将 **Deploy command** 设置为 `npx cf deploy`（如果未配置 `cloudflare.config.ts`，可设置为 `npx cf deploy ./dist`）。
+如需通过 Git 自动部署，可以在 Cloudflare 控制台中使用 [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) 连接你的仓库，将 **Build command** 设置为 `npm run build`，将 **Deploy command** 设置为 `npx cf deploy ./dist`（如果跳过了初始化，可设置为 `npx cf@latest deploy ./dist`）。
 
 对于需要在 Cloudflare Workers runtime 中运行服务端代码的 Rsbuild 项目：
 
