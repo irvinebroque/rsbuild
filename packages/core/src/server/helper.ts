@@ -1,8 +1,10 @@
+import { once } from 'node:events';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Http2SecureServer } from 'node:http2';
-import type { Socket } from 'node:net';
+import type { Server as NetServer, Socket } from 'node:net';
 import os from 'node:os';
 import { posix, relative, sep } from 'node:path';
+import { isNativeError } from 'node:util/types';
 import { ALL_INTERFACES_IPV4, LOCALHOST } from '../constants';
 import { color, isFunction, isWebTarget } from '../helpers';
 import { getCommonParentPath } from '../helpers/path';
@@ -425,83 +427,120 @@ export function printServerURLs({
 }
 
 /**
+ * Bind a server instance to an available port, incrementing the port on `EADDRINUSE`
+ * unless `strictPort` is enabled.
+ */
+export const listenServer = async (
+  server: NetServer,
+  {
+    host,
+    port,
+    strictPort,
+    lastPort,
+    tryLimits = 20,
+  }: {
+    host: string;
+    port: string | number;
+    strictPort: boolean;
+    lastPort?: number;
+    tryLimits?: number;
+  },
+): Promise<number> => {
+  if (typeof port === 'string') {
+    port = Number.parseInt(port, 10);
+  }
+
+  if (port === 0 && lastPort !== undefined) {
+    try {
+      server.listen({ port: lastPort, host });
+      await once(server, 'listening');
+      return lastPort;
+    } catch (e) {
+      if (!isNativeError(e) || !('code' in e) || e.code !== 'EADDRINUSE') {
+        throw e;
+      }
+    }
+  }
+
+  const original = port;
+  let attempts = 0;
+  let lastError: unknown;
+
+  while (attempts <= tryLimits) {
+    try {
+      server.listen({ port, host });
+      await once(server, 'listening');
+      if (port === 0) {
+        const address = server.address();
+        if (address && typeof address !== 'string') {
+          return address.port;
+        }
+      }
+      return port;
+    } catch (e) {
+      if (!isNativeError(e) || !('code' in e) || e.code !== 'EADDRINUSE') {
+        throw e;
+      }
+      if (strictPort && original !== 0) {
+        throw new Error(
+          `${color.dim('[rsbuild:server]')} Port ${color.yellow(
+            original,
+          )} is occupied, please choose another one.`,
+          { cause: e },
+        );
+      }
+      lastError = e;
+      if (original !== 0) {
+        port++;
+      }
+      attempts++;
+    }
+  }
+
+  throw new Error(
+    `${color.dim('[rsbuild:server]')} Failed to find an available port after ${
+      tryLimits + 1
+    } attempts, starting from ${color.yellow(original)}.`,
+    { cause: lastError },
+  );
+};
+
+/**
  * Get available free port.
  * @param port - Current port want to use.
  * @param tryLimits - Maximum number of retries.
  * @param strictPort - Whether to throw an error when the port is occupied.
  * @returns Available port number.
  */
-export const getPort = async ({
-  host,
-  port,
-  strictPort,
-  tryLimits = 20,
-}: {
+export const getPort = async (options: {
   host: string;
   port: string | number;
   strictPort: boolean;
+  lastPort?: number;
   tryLimits?: number;
 }): Promise<number> => {
-  if (typeof port === 'string') {
-    port = Number.parseInt(port, 10);
-  }
-
-  if (strictPort) {
-    tryLimits = 1;
-  }
-
   const { createServer } = await import('node:net');
-  const original = port;
+  const server = createServer();
+  server.unref();
 
-  let found = false;
-  let attempts = 0;
-
-  while (!found && attempts <= tryLimits) {
-    try {
-      await new Promise((resolve, reject) => {
-        const server = createServer();
-        server.unref();
-        server.on('error', reject);
-        server.listen({ port, host }, () => {
-          if (port === 0) {
-            const address = server.address();
-            if (address && typeof address !== 'string') {
-              port = address.port;
-            }
-          }
-          found = true;
-          server.close(resolve);
-        });
+  try {
+    return await listenServer(server, options);
+  } finally {
+    if (server.listening) {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
       });
-    } catch (e) {
-      if (!(e instanceof Error) || !('code' in e) || e.code !== 'EADDRINUSE') {
-        throw e;
-      }
-      port++;
-      attempts++;
     }
   }
-
-  if (!found) {
-    throw new Error(
-      `${color.dim('[rsbuild:server]')} Failed to find an available port after ${
-        tryLimits + 1
-      } attempts, starting from ${color.yellow(original)}.`,
-    );
-  }
-
-  if (original !== 0 && port !== original) {
-    if (strictPort) {
-      throw new Error(
-        `${color.dim('[rsbuild:server]')} Port ${color.yellow(
-          original,
-        )} is occupied, please choose another one.`,
-      );
-    }
-  }
-
-  return port;
 };
+
+export const getPortTip = (
+  originalPort: number,
+  port: number,
+): string | undefined =>
+  originalPort !== 0 && port !== originalPort
+    ? `port ${originalPort} is in use, ${color.yellow(`using port ${port}.`)}`
+    : undefined;
 
 export const resolvePort = async (
   config: NormalizedConfig,
@@ -511,19 +550,15 @@ export const resolvePort = async (
   portTip: string | undefined;
 }> => {
   const { host, port: originalPort, strictPort } = config.server;
-  const preferredPort = originalPort === 0 ? lastPort : undefined;
   const port = await getPort({
     host,
-    port: preferredPort ?? originalPort,
-    strictPort: preferredPort === undefined && strictPort,
+    port: originalPort,
+    strictPort,
+    lastPort,
   });
-  const portTip =
-    originalPort !== 0 && port !== originalPort
-      ? `port ${originalPort} is in use, ${color.yellow(`using port ${port}.`)}`
-      : undefined;
   return {
     port,
-    portTip,
+    portTip: getPortTip(originalPort, port),
   };
 };
 
@@ -642,7 +677,7 @@ export const getAddressUrls = async ({
 export function getServerTerminator(
   server: Server | Http2SecureServer,
 ): () => Promise<void> {
-  let listened = false;
+  let listened = server.listening;
   const pendingSockets = new Set<Socket>();
 
   const onConnection = (socket: Socket) => {
@@ -654,9 +689,11 @@ export function getServerTerminator(
 
   server.on('connection', onConnection);
   server.on('secureConnection', onConnection);
-  server.once('listening', () => {
-    listened = true;
-  });
+  if (!listened) {
+    server.once('listening', () => {
+      listened = true;
+    });
+  }
 
   return () =>
     new Promise<void>((resolve, reject) => {

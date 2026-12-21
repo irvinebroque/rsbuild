@@ -34,14 +34,20 @@ import {
 } from './gracefulShutdown';
 import {
   getAddressUrls,
+  getPortTip,
   getRoutes,
   getServerTerminator,
+  listenServer,
   printServerURLs,
   type RsbuildServerBase,
   resolvePort,
   type StartDevServerResult,
 } from './helper';
-import { createHttpServer } from './httpServer';
+import {
+  createGatedHttpServer,
+  createHttpServer,
+  type GatedHttpServer,
+} from './httpServer';
 import { createHostCheckMiddleware, withHostCheck } from './hostCheck';
 import { notFoundMiddleware, optionsFallbackMiddleware } from './middlewares';
 import { open } from './open';
@@ -114,6 +120,7 @@ export type RsbuildDevServer = RsbuildServerBase & {
 export async function createDevServer<
   Options extends {
     context: InternalContext;
+    eagerListen?: boolean;
   },
 >(
   options: Options,
@@ -126,19 +133,77 @@ export async function createDevServer<
     action: 'dev' as const,
     options: pick(devServerOptions, ['getPortSilently']),
   };
-  const { context } = options;
+  const { context, eagerListen = false } = options;
   const { logger } = context;
   logger.debug('create dev server');
+
+  const { middlewareMode, host } = config.server;
+  if (eagerListen && middlewareMode) {
+    throw new Error(
+      `${color.dim('[rsbuild:server]')} Can not listen dev server as ` +
+        `${color.yellow('server.middlewareMode')} is enabled.`,
+    );
+  }
+
+  const { connect } = await import(
+    /* rspackChunkName: "connect-next" */ 'connect-next'
+  );
+  const middlewares = connect();
+  const allowedHosts =
+    config.server.allowedHosts === true
+      ? undefined
+      : [...config.server.allowedHosts, host];
+
+  // Validate before server.setup and plugin hooks can register middleware.
+  if (allowedHosts) {
+    middlewares.use(createHostCheckMiddleware(allowedHosts));
+  }
 
   const isDynamicPort = config.server.port === 0;
   const lastPort = isDynamicPort
     ? context.restartManager.inheritPort(devServerOptions)
     : undefined;
-  const { port, portTip } = await resolvePort(config, lastPort);
+
+  let gatedServer: GatedHttpServer | undefined;
+  let serverTerminator: (() => Promise<void>) | undefined;
+  let httpServer: HTTPServer | null;
+  let port: number;
+  let portTip: string | undefined;
+
+  if (eagerListen) {
+    gatedServer = await createGatedHttpServer({
+      serverConfig: config.server,
+      middlewares,
+    });
+    httpServer = gatedServer.httpServer;
+    serverTerminator = getServerTerminator(httpServer);
+
+    try {
+      port = await listenServer(httpServer, {
+        host,
+        port: config.server.port,
+        strictPort: config.server.strictPort,
+        lastPort,
+      });
+    } catch (error) {
+      gatedServer.closeGate();
+      throw error;
+    }
+
+    portTip = getPortTip(config.server.port, port);
+  } else {
+    httpServer = middlewareMode
+      ? null
+      : await createHttpServer({
+          serverConfig: config.server,
+          middlewares,
+        });
+    ({ port, portTip } = await resolvePort(config, lastPort));
+  }
+
   if (isDynamicPort) {
     context.restartManager.setPort(port);
   }
-  const { middlewareMode, host } = config.server;
   const isHttps = Boolean(config.server.https);
   const routes = getRoutes(context);
 
@@ -254,7 +319,7 @@ export async function createDevServer<
   };
 
   const protocol = isHttps ? 'https' : 'http';
-  const urls = await getAddressUrls({ protocol, port, host });
+  let urls: Awaited<ReturnType<typeof getAddressUrls>> = [];
 
   const cliShortcutsEnabled = isCliShortcutsEnabled(config);
 
@@ -319,6 +384,7 @@ export async function createDevServer<
     // Prevent new subscriptions during and after shutdown.
     hotConnectCallbacks = undefined;
     hotEventCallbacks = undefined;
+    gatedServer?.closeGate();
     removeWebSocketListeners();
     unregisterRestart?.();
     unregisterRestart = undefined;
@@ -326,11 +392,15 @@ export async function createDevServer<
     closingPromise = (async () => {
       removeCleanup(closeServer);
       cleanupGracefulShutdown?.();
-      await context.hooks.onCloseDevServer.callBatch();
-      await Promise.all([
-        state.devMiddlewares?.close(),
-        state.fileWatcher?.close(),
-      ]);
+      try {
+        await context.hooks.onCloseDevServer.callBatch();
+      } finally {
+        await Promise.all([
+          serverTerminator?.(),
+          state.buildManager?.close(),
+          state.fileWatcher?.close(),
+        ]);
+      }
     })();
 
     return closingPromise;
@@ -495,27 +565,6 @@ export async function createDevServer<
     };
   });
 
-  const { connect } = await import(
-    /* rspackChunkName: "connect-next" */ 'connect-next'
-  );
-  const middlewares = connect();
-  const allowedHosts =
-    config.server.allowedHosts === true
-      ? undefined
-      : [...config.server.allowedHosts, host];
-
-  // Validate before server.setup and plugin hooks can register middleware.
-  if (allowedHosts) {
-    middlewares.use(createHostCheckMiddleware(allowedHosts));
-  }
-
-  const httpServer = middlewareMode
-    ? null
-    : await createHttpServer({
-        serverConfig: config.server,
-        middlewares,
-      });
-
   const sockWrite = createHotSend();
 
   const devServer: RsbuildDevServer = {
@@ -532,17 +581,18 @@ export async function createDevServer<
         );
       }
 
-      const serverTerminator = getServerTerminator(httpServer);
       logger.debug('listen dev server');
 
-      context.hooks.onCloseDevServer.tapOnce(serverTerminator);
-
       try {
-        httpServer.listen({
-          host,
-          port,
-        });
-        await once(httpServer, 'listening');
+        if (!gatedServer) {
+          serverTerminator = getServerTerminator(httpServer);
+
+          httpServer.listen({
+            host,
+            port,
+          });
+          await once(httpServer, 'listening');
+        }
 
         // OPTIONS request fallback middleware
         // Should register this middleware as the last
@@ -553,6 +603,7 @@ export async function createDevServer<
         middlewares.use(notFoundMiddleware);
 
         devServer.connectWebSocket({ server: httpServer });
+        gatedServer?.markReady();
 
         logger.debug('listen dev server done');
 
@@ -595,62 +646,74 @@ export async function createDevServer<
     open: openPage,
   };
 
-  const setupPostCallbacks = await applyServerSetup(config.server.setup, {
-    action: 'dev',
-    server: devServer,
-    environments: context.environments,
-  });
+  try {
+    urls = await getAddressUrls({ protocol, port, host });
 
-  const hookPostCallbacks = (
-    await context.hooks.onBeforeStartDevServer.callBatch({
+    const setupPostCallbacks = await applyServerSetup(config.server.setup, {
+      action: 'dev',
       server: devServer,
       environments: context.environments,
-    })
-  ).filter((item) => typeof item === 'function');
+    });
 
-  const postCallbacks = [...hookPostCallbacks, ...setupPostCallbacks];
+    const hookPostCallbacks = (
+      await context.hooks.onBeforeStartDevServer.callBatch({
+        server: devServer,
+        environments: context.environments,
+      })
+    ).filter((item) => typeof item === 'function');
 
-  if (runCompile) {
-    // print server url should between listen and beforeCompile
-    context.hooks.onBeforeCreateCompiler.tapOnce(beforeCreateCompiler);
-  } else {
-    await beforeCreateCompiler();
+    const postCallbacks = [...hookPostCallbacks, ...setupPostCallbacks];
+
+    if (runCompile) {
+      // print server url should between listen and beforeCompile
+      context.hooks.onBeforeCreateCompiler.tapOnce(beforeCreateCompiler);
+    } else {
+      await beforeCreateCompiler();
+    }
+
+    state.buildManager = runCompile ? await startCompile() : undefined;
+
+    state.fileWatcher = await setupWatchFiles({
+      config,
+      logger,
+      buildManager: state.buildManager,
+      root: context.rootPath,
+    });
+
+    state.devMiddlewares = await getDevMiddlewares({
+      buildManager: state.buildManager,
+      config,
+      devServer,
+      context,
+      postCallbacks,
+    });
+
+    if (allowedHosts) {
+      state.devMiddlewares.onUpgrade = withHostCheck(
+        state.devMiddlewares.onUpgrade,
+        allowedHosts,
+      );
+    }
+
+    // start watching
+    state.buildManager?.watch();
+
+    unregisterRestart =
+      context.restartManager.registerCleanup(closeServerResources);
+    state.restartWatcher = watchFilesForRestart({
+      watchFiles: config.dev.watchFiles,
+      context,
+      restartContext,
+    });
+  } catch (error) {
+    try {
+      await closeServer();
+    } catch (closeError) {
+      logger.error('Failed to close dev server after startup error.');
+      logger.error(closeError);
+    }
+    throw error;
   }
-
-  state.buildManager = runCompile ? await startCompile() : undefined;
-
-  state.fileWatcher = await setupWatchFiles({
-    config,
-    logger,
-    buildManager: state.buildManager,
-    root: context.rootPath,
-  });
-
-  state.devMiddlewares = await getDevMiddlewares({
-    buildManager: state.buildManager,
-    config,
-    devServer,
-    context,
-    postCallbacks,
-  });
-
-  if (allowedHosts) {
-    state.devMiddlewares.onUpgrade = withHostCheck(
-      state.devMiddlewares.onUpgrade,
-      allowedHosts,
-    );
-  }
-
-  // start watching
-  state.buildManager?.watch();
-
-  unregisterRestart =
-    context.restartManager.registerCleanup(closeServerResources);
-  state.restartWatcher = watchFilesForRestart({
-    watchFiles: config.dev.watchFiles,
-    context,
-    restartContext,
-  });
 
   logger.debug('create dev server done');
 

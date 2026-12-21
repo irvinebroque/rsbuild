@@ -1,4 +1,4 @@
-import { expect, test } from '@e2e/helper';
+import { expect, gotoPage, test } from '@e2e/helper';
 import { findFiles, getFileContent } from '@rstackjs/test-utils';
 import type { ToolsConfig } from '@rsbuild/core';
 
@@ -383,25 +383,61 @@ test('should inline assets independently for multiple environments', async ({
   expect(countCss('/dist/web1/')).toEqual(0);
 });
 
-test('should update source mapping URL in build', async ({ build }) => {
+test('should rebase source map annotations and preserve sourceMappingURL literals', async ({
+  build,
+}) => {
   const assetPrefix = 'https://example.com/base/';
   const rsbuild = await build({
     config: {
+      source: {
+        entry: { index: './src/source-map.js' },
+      },
       output: {
         filenameHash: false,
         inlineScripts: true,
+        inlineStyles: true,
+        sourceMap: true,
         assetPrefix,
       },
-      tools: toolsConfig,
     },
   });
 
-  const files = rsbuild.getDistFiles({ sourceMaps: true });
-  const indexHtml = getFileContent(files, '/index.html');
+  const html = getFileContent(rsbuild.getDistFiles(), '/index.html');
+  expect(html).toContain('# sourceMappingURL=js-literal');
+  expect(html).toContain('# sourceMappingURL=css-literal');
+  expect(html).toContain(
+    `//# sourceMappingURL=${assetPrefix}static/js/index.js.map`,
+  );
+  expect(html).toContain(
+    `/*# sourceMappingURL=${assetPrefix}static/css/index.css.map`,
+  );
+});
 
-  expect(
-    indexHtml.includes(
-      `//# sourceMappingURL=${assetPrefix}static/js/index.js.map`,
-    ),
-  ).toBeTruthy();
+test('should load the source map of an inlined stylesheet when JS source maps are disabled', async ({
+  build,
+  page,
+}) => {
+  const rsbuild = await build({
+    runServer: true,
+    config: {
+      css: true,
+      output: {
+        distPath: { html: 'pages' },
+        filename: { css: 'nested/[name].css' },
+        inlineStyles: true,
+        sourceMap: { js: false, css: true },
+      },
+    },
+  });
+
+  await gotoPage(page, rsbuild, 'pages/index');
+  const css = await page.locator('style').innerText();
+  const mapUrl = css.match(/sourceMappingURL=([^\s*]+)/)?.[1];
+  expect(mapUrl).toBeTruthy();
+
+  const response = await page.request.get(new URL(mapUrl!, page.url()).href);
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toMatchObject({
+    sources: [expect.stringMatching(/\/src\/style\.css$/)],
+  });
 });

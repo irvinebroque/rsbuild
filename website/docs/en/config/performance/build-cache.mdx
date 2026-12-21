@@ -27,7 +27,7 @@ When enabled, Rspack will store the build snapshots in the cache directory. In s
 
 Setting `performance.buildCache` to `true` will enable the persistent build cache:
 
-```ts title="rsbuild.config.ts"
+```ts filename="rsbuild.config.ts"
 export default {
   performance: {
     buildCache: true,
@@ -37,7 +37,7 @@ export default {
 
 Or only enable cache in development mode:
 
-```ts title="rsbuild.config.ts"
+```ts filename="rsbuild.config.ts"
 const isDev = process.env.NODE_ENV === 'development';
 
 export default {
@@ -56,7 +56,7 @@ export default {
 
 Set the directory for cache files. Relative paths are resolved from the project root.
 
-```ts title="rsbuild.config.ts"
+```ts filename="rsbuild.config.ts"
 import path from 'node:path';
 
 export default {
@@ -77,7 +77,7 @@ Add additional cache digests, the previous build cache will be invalidated when 
 
 `cacheDigest` allows you to add variables that affect the build result, for example `process.env.SOME_ENV`.
 
-```ts title="rsbuild.config.ts"
+```ts filename="rsbuild.config.ts"
 export default {
   performance: {
     buildCache: {
@@ -114,7 +114,7 @@ Additionally:
 
 When you add other build dependencies, Rsbuild merges these custom dependencies with the default dependencies and passes them to Rspack.
 
-```ts title="rsbuild.config.ts"
+```ts filename="rsbuild.config.ts"
 export default {
   performance: {
     buildCache: {
@@ -126,9 +126,9 @@ export default {
 
 ## View cache statistics
 
-Use the [onAfterEnvironmentCompile](/plugins/dev/hooks#onafterenvironmentcompile) hook to read cache statistics after each compilation and check whether cached results are being reused.
+Starting with Rsbuild 2.3.8, you can use the [onAfterEnvironmentCompile](/plugins/dev/hooks#onafterenvironmentcompile) hook to view cache statistics after each compilation and check whether cached results are being reused.
 
-```ts title="rsbuild.config.ts"
+```ts filename="rsbuild.config.ts"
 import { defineConfig } from '@rsbuild/core';
 
 export default defineConfig({
@@ -157,7 +157,3 @@ export default defineConfig({
 ```
 
 For the meaning of each field, see Rspack's [cacheInfo documentation](https://rspack.rs/api/javascript-api/stats-json#cacheinfo).
-
-:::tip
-To view cache statistics in Rsbuild 2.3.0 through 2.3.7, set [`tools.rspack.experiments.newCache`](https://rspack.rs/config/experiments#experimentsnewcache) to `true`. Rsbuild enables this option by default starting in 2.3.8.
-:::
